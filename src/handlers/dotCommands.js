@@ -18,6 +18,8 @@ export const DEL_MAX = 50;
 export const SPAM_MAX = 5000;
 export const BURN_LIMITS = Object.freeze({ minMs: 3000, maxMs: 600_000 });
 
+const activeSpams = new Map();
+
 export const HELP_TEXT =
   '📖 <b>.команды</b> (пишите в любом бизнес-чате, триггер удаляется)\n\n' +
   '🛡 <b>Модерация</b> (отчёт — сюда, в личку):\n' +
@@ -32,6 +34,7 @@ export const HELP_TEXT =
   '<code>.kawaii</code> / <code>.unkawaii</code> — переписывать ваши сообщения в аниме-стиле\n\n' +
   '🧰 <b>Утилиты</b>:\n' +
   '<code>.spam 10 текст</code> — отправить текст N раз (1–5000)\n' +
+  '<code>.stopspam</code> — остановить текущий спам в чате\n' +
   '<code>.sw текст</code> — сменить раскладку (или reply на сообщение)\n' +
   '<code>.calc 2*(3+4)</code> — калькулятор\n' +
   '<code>.burn 30s текст</code> — сообщение, которое удалится само (3с–10м)\n' +
@@ -47,7 +50,7 @@ export const HELP_TEXT =
   '<code>.tod [правда|действие]</code> — правда или действие\n\n' +
   '<code>.help</code> — эта шпаргалка';
 
-const COMMANDS = new Set(['mute', 'unmute', 'wsag', 'unwsag', 'del', 'spam', 'burn', 'sw', 'calc', 'id', 'help']);
+const COMMANDS = new Set(['mute', 'unmute', 'wsag', 'unwsag', 'del', 'spam', 'stopspam', 'burn', 'sw', 'calc', 'id', 'help']);
 
 export function isKnownDotCommand(command) {
   return COMMANDS.has(command) || AI_COMMANDS.has(command) || RP_MANAGE_COMMANDS.has(command) ||
@@ -201,20 +204,47 @@ const handlers = {
       return;
     }
 
-    for (let i = 0; i < count; i++) {
+    if (activeSpams.has(c.chatId)) {
+      await notifyOwner(ctx.api, c.ownerId, '⚠️ В этом чате уже идёт спам. Остановить: <code>.stopspam</code>');
+      return;
+    }
+
+    const task = { cancelled: false };
+    activeSpams.set(c.chatId, task);
+
+    (async () => {
       try {
-        await ctx.api.sendMessage(c.chatId, text, { business_connection_id: c.connectionId });
-        if (i < count - 1) await sleep(150);
-      } catch (e) {
-        const retryAfter = e?.parameters?.retry_after;
-        if (retryAfter) {
-          await sleep((retryAfter + 1) * 1000);
-          i--;
-          continue;
+        for (let i = 0; i < count; i++) {
+          if (task.cancelled) break;
+          try {
+            await ctx.api.sendMessage(c.chatId, text, { business_connection_id: c.connectionId });
+            if (i < count - 1 && !task.cancelled) await sleep(200);
+          } catch (e) {
+            const retryAfter = e?.parameters?.retry_after;
+            if (retryAfter && !task.cancelled) {
+              await sleep((retryAfter + 1) * 1000);
+              i--;
+              continue;
+            }
+            await notifyOwner(ctx.api, c.ownerId, `⚠️ <code>.spam</code> остановлен на ${i + 1}/${count} (${escapeHTML(e?.description || e?.message || 'ошибка')}).`);
+            return;
+          }
         }
-        await notifyOwner(ctx.api, c.ownerId, `⚠️ <code>.spam</code> остановлен на ${i + 1}/${count} (${escapeHTML(e?.description || e?.message || 'ошибка')}).`);
-        return;
+      } finally {
+        if (activeSpams.get(c.chatId) === task) {
+          activeSpams.delete(c.chatId);
+        }
       }
+    })();
+  },
+
+  async stopspam(ctx, c) {
+    await deleteTrigger(ctx.api, c.connectionId, c.messageId);
+    const task = activeSpams.get(c.chatId);
+    if (task) {
+      task.cancelled = true;
+      activeSpams.delete(c.chatId);
+      await notifyOwner(ctx.api, c.ownerId, '🛑 Спам в этом чате остановлен.');
     }
   },
 
