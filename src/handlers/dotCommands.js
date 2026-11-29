@@ -15,7 +15,7 @@ import { GAME_COMMANDS, gameHandlers } from './gameCommands.js';
 export { notifyOwner, RIGHTS_HINT };
 
 export const DEL_MAX = 50;
-export const SPAM_MAX = 30;
+export const SPAM_MAX = 5000;
 export const BURN_LIMITS = Object.freeze({ minMs: 3000, maxMs: 600_000 });
 
 export const HELP_TEXT =
@@ -31,7 +31,7 @@ export const HELP_TEXT =
   '<code>.dialog [N]</code> — разбор последних N сообщений (5–50) — сюда, в личку\n' +
   '<code>.kawaii</code> / <code>.unkawaii</code> — переписывать ваши сообщения в аниме-стиле\n\n' +
   '🧰 <b>Утилиты</b>:\n' +
-  '<code>.spam 10 текст</code> — отправить текст N раз (1–30)\n' +
+  '<code>.spam 10 текст</code> — отправить текст N раз (1–5000)\n' +
   '<code>.sw текст</code> — сменить раскладку (или reply на сообщение)\n' +
   '<code>.calc 2*(3+4)</code> — калькулятор\n' +
   '<code>.burn 30s текст</code> — сообщение, которое удалится само (3с–10м)\n' +
@@ -206,6 +206,12 @@ const handlers = {
         await ctx.api.sendMessage(c.chatId, text, { business_connection_id: c.connectionId });
         if (i < count - 1) await sleep(150);
       } catch (e) {
+        const retryAfter = e?.parameters?.retry_after;
+        if (retryAfter) {
+          await sleep((retryAfter + 1) * 1000);
+          i--;
+          continue;
+        }
         await notifyOwner(ctx.api, c.ownerId, `⚠️ <code>.spam</code> остановлен на ${i + 1}/${count} (${escapeHTML(e?.description || e?.message || 'ошибка')}).`);
         return;
       }
